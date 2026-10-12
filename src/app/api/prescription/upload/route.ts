@@ -1,27 +1,49 @@
+
 import { NextResponse } from 'next/server';
 import { SarvamAIClient } from 'sarvamai';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+
+export const runtime = 'nodejs';
 
 export async function POST(request: Request) {
+  let tempDir: string | undefined;
+
   try {
     const formData = await request.formData();
-    const file = formData.get('file') as File;
+    const file = formData.get('file');
 
-    if (!file) {
-      return NextResponse.json({ error: 'File is required' }, { status: 400 });
+    if (!(file instanceof File) || file.size === 0) {
+      return NextResponse.json(
+        { error: 'Please upload a valid file.' },
+        { status: 400 }
+      );
     }
 
-    const apiKey = process.env.SARVAM_API_KEY || process.env.NEXT_PUBLIC_SARVAM_API_KEY;
+    // Keep the API key server-side only.
+    const apiKey = process.env.SARVAM_API_KEY;
+
     if (!apiKey) {
-      return NextResponse.json({ error: 'Sarvam API key not configured' }, { status: 500 });
+      return NextResponse.json(
+        { error: 'Sarvam API key is not configured.' },
+        { status: 500 }
+      );
     }
 
-    // Write file to a temporary location to create a ReadStream
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    const tempFilePath = path.join(os.tmpdir(), file.name);
+    // Avoid unsafe filenames and collisions between uploads.
+    const extension = path.extname(file.name).toLowerCase();
+    tempDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'scan2save-')
+    );
+
+    const tempFilePath = path.join(
+      tempDir,
+      `upload-${randomUUID()}${extension}`
+    );
+
+    const buffer = Buffer.from(await file.arrayBuffer());
     fs.writeFileSync(tempFilePath, buffer);
 
     const client = new SarvamAIClient({
@@ -30,24 +52,28 @@ export async function POST(request: Request) {
 
     const job = await client.docAi.digitise({
       file: [fs.createReadStream(tempFilePath)],
-      language: "en-IN",
-      output_format: "md",
+      language: 'en-IN',
+      output_format: 'md',
     });
-
-    // Cleanup temp file
-    try {
-      fs.unlinkSync(tempFilePath);
-    } catch (e) {
-      console.error('Failed to cleanup temp file', e);
-    }
 
     return NextResponse.json({
       job_id: job.job_id,
-      status: job.status
+      status: job.status,
     });
-
-  } catch (error: any) {
+  } catch (error) {
     console.error('Prescription upload API error:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+
+    return NextResponse.json(
+      { error: 'Prescription processing could not be started.' },
+      { status: 500 }
+    );
+  } finally {
+    if (tempDir) {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch (error) {
+        console.error('Temporary upload cleanup failed:', error);
+      }
+    }
   }
 }
