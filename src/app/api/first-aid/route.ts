@@ -69,7 +69,6 @@ Use plain language and short sentences.`,
       ],
       temperature: 0.2,
       max_tokens: 800,
-      reasoning_effort: null,
     });
 
     
